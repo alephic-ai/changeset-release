@@ -1,0 +1,33 @@
+name: Release
+
+on:
+  push:
+    branches: [main]
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    # One release at a time; a running release is never cancelled.
+    concurrency: release-${{ github.ref }}
+    permissions:
+      contents: read # checkout; pushes use the app token
+      id-token: write # Anthropic Workload Identity Federation
+    steps:
+      # `uses: ./` reads action.yml from the workspace.
+      - uses: actions/checkout@v7
+      # The code just merged, so a broken release stops before `v1` moves and a
+      # broken `v1` can't block its own fix.
+      - uses: ./
+        with:
+          app-client-id: ${{ vars.ALEPHIC_BOT_CLIENT_ID }}
+          app-private-key: ${{ secrets.ALEPHIC_BOT_SECRET }}
+          github-release: 'true'
+          registry: none
+      # Pushes with the app token that the action's checkout stored.
+      - name: Move the major version tag
+        run: |
+          # The newest released tag, because package.json is ahead of it when
+          # the action skipped the release.
+          tag="$(git describe --tags --match 'v*.*.*' --abbrev=0)"
+          git tag --force "${tag%%.*}" "$tag^{commit}"
+          git push --force origin "refs/tags/${tag%%.*}"

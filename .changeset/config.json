@@ -1,0 +1,10 @@
+{
+  "$schema": "https://unpkg.com/@changesets/config@4.1.0/schema.json",
+  "baseBranch": "main",
+  "changelog": [
+    "@changesets/changelog-github",
+    { "repo": "alephic-ai/changeset-release" }
+  ],
+  "commit": true,
+  "privatePackages": { "tag": true, "version": true }
+}

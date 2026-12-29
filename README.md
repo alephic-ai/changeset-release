@@ -41,8 +41,12 @@ jobs:
 The action checks out the repository and installs Node.js, pnpm and the
 dependencies.
 
-To publish to GitHub Packages, add `packages: write` to `permissions` and set
-`registry: github-packages`.
+To publish to GitHub Packages, add `packages: write` to `permissions`, set
+`registry: github-packages`, and add this line to the repository's `.npmrc`:
+
+```ini
+@alephic-ai:registry=https://npm.pkg.github.com
+```
 
 ## Inputs
 
@@ -62,8 +66,8 @@ To publish to GitHub Packages, add `packages: write` to `permissions` and set
 - **npm:** set the package's trusted publisher to the workflow file that calls
   this action.
 - **`.changeset/config.json`:** set `commit: true`. The next release starts from
-  the `RELEASING:` commit this makes. With `registry: none`, also set
-  `privatePackages` to `{ "tag": true, "version": true }`.
+  the `RELEASING:` commit this makes. To release packages marked
+  `private`, also set `privatePackages` to `{ "tag": true, "version": true }`.
 - **`package.json`:** set `packageManager` and `devEngines.runtime`, and add a
   `build` script unless `registry` is `none`.
 - **Runner:** Linux x64.

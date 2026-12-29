@@ -25,7 +25,11 @@ if [ "$REGISTRY" = github-packages ]; then
   echo "//npm.pkg.github.com/:_authToken=$NODE_AUTH_TOKEN" >> ~/.npmrc
 fi
 
-pnpm changeset publish
+if [ "$REGISTRY" = none ]; then
+  pnpm changeset git-tag
+else
+  pnpm changeset publish
+fi
 git push --follow-tags
 
 if [ "$GITHUB_RELEASE" = true ]; then

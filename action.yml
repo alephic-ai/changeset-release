@@ -1,0 +1,158 @@
+name: Changeset release
+description: Generate changesets with AI from the merged commits, then version, publish and push the release
+
+inputs:
+  app-client-id:
+    description: Client ID of the alephic-bot GitHub App
+    required: true
+  app-private-key:
+    description: Private key of the alephic-bot GitHub App
+    required: true
+  registry:
+    description: Where packages are published. `npm` (trusted publishing), `github-packages`, or `none` to only version, tag and push
+    default: npm
+  github-release:
+    description: Set to `true` to create a GitHub release from CHANGELOG.md. Only for repositories with a single package, at the root
+    default: 'false'
+  ax-path:
+    description: Path to an `ax` executable in the repository, used in place of the latest released binary
+    default: ''
+
+runs:
+  using: composite
+  steps:
+    - name: Check inputs
+      shell: bash
+      run: |
+        if [ "$GITHUB_REF" != "refs/heads/$DEFAULT_BRANCH" ]; then
+          echo "::error::Releases run from $DEFAULT_BRANCH only, not $GITHUB_REF"
+          exit 1
+        fi
+        case "$REGISTRY" in
+          npm | github-packages | none) ;;
+          *)
+            echo "::error::Unknown registry '$REGISTRY': use npm, github-packages or none"
+            exit 1
+            ;;
+        esac
+      env:
+        DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        REGISTRY: ${{ inputs.registry }}
+
+    # The org rulesets let only the alephic-bot app push to the default branch.
+    - name: Create release token
+      uses: actions/create-github-app-token@v3
+      id: release-token
+      with:
+        client-id: ${{ inputs.app-client-id }}
+        private-key: ${{ inputs.app-private-key }}
+        permission-contents: write
+        permission-pull-requests: read # @changesets/changelog-github
+
+    - name: Configure Git
+      shell: bash
+      run: |
+        user_id="$(gh api "/users/${APP_SLUG}[bot]" --jq .id)"
+        git config --global user.name "${APP_SLUG}[bot]"
+        git config --global user.email "$user_id+${APP_SLUG}[bot]@users.noreply.github.com"
+      env:
+        APP_SLUG: ${{ steps.release-token.outputs.app-slug }}
+        GH_TOKEN: ${{ steps.release-token.outputs.token }}
+
+    # Full history: `ax changeset generate` reads the commits since the last release.
+    - uses: actions/checkout@v7
+      with:
+        fetch-depth: 0
+        token: ${{ steps.release-token.outputs.token }}
+    - uses: pnpm/action-setup@v6
+    - uses: actions/setup-node@v7
+      with:
+        cache: pnpm
+        node-version-file: package.json
+
+    - name: Upgrade npm # Trusted publishing needs npm >= 11.5.1.
+      if: inputs.registry == 'npm'
+      shell: bash
+      run: npm install -g npm@latest
+
+    - name: Install dependencies
+      shell: bash
+      run: pnpm install --frozen-lockfile
+
+    # `ax` ships as binaries on the releases of the private alephic-ai/tools repo.
+    - name: Create ax download token
+      if: inputs.ax-path == ''
+      uses: actions/create-github-app-token@v3
+      id: ax-token
+      with:
+        client-id: ${{ inputs.app-client-id }}
+        private-key: ${{ inputs.app-private-key }}
+        owner: alephic-ai
+        repositories: tools
+        permission-contents: read
+    - name: Download ax
+      if: inputs.ax-path == ''
+      shell: bash
+      run: |
+        gh release download --repo alephic-ai/tools --pattern ax-linux-x64 --output "$RUNNER_TEMP/ax"
+        chmod +x "$RUNNER_TEMP/ax"
+      env:
+        GH_TOKEN: ${{ steps.ax-token.outputs.token }}
+
+    - name: Generate changesets
+      shell: bash
+      run: |
+        # `ax` starts from the last `RELEASING:` commit, made by `changeset
+        # version`. Until there is one, only hand-written changesets are released.
+        # Not `grep -q`: it exits early, and pipefail then fails on git's SIGPIPE.
+        if git log --format=%s | grep '^RELEASING: ' > /dev/null; then
+          identity_token="$(
+            curl -sS --fail-with-body \
+              -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+              "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=https://api.anthropic.com" |
+              jq -er .value
+          )"
+          echo "::add-mask::$identity_token"
+          # Raw HTTP because `ax` calls Claude through the AI SDK, which can't
+          # exchange an identity token itself.
+          ANTHROPIC_AUTH_TOKEN="$(
+            jq -n --arg assertion "$identity_token" '{
+              assertion: $assertion,
+              federation_rule_id: env.FEDERATION_RULE_ID,
+              grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",
+              organization_id: env.ORGANIZATION_ID,
+              service_account_id: env.SERVICE_ACCOUNT_ID
+            }' |
+              curl -sS --fail-with-body -H 'content-type: application/json' -d @- \
+                https://api.anthropic.com/v1/oauth/token |
+              jq -er .access_token
+          )"
+          echo "::add-mask::$ANTHROPIC_AUTH_TOKEN"
+          export ANTHROPIC_AUTH_TOKEN
+          "${AX_PATH:-$RUNNER_TEMP/ax}" changeset generate
+        fi
+
+        # `changeset version` (commit: true) runs `git add` on each changeset
+        # after deleting it, which fails unless the file is in the index.
+        git add --all .changeset
+      env:
+        AX_NO_SELF_UPDATE: '1'
+        AX_PATH: ${{ inputs.ax-path }}
+        # The `changeset-release` rule in the Claude Console. It lists the
+        # repositories that may use this action. These IDs are not secrets.
+        FEDERATION_RULE_ID: fdrl_013EXP6hFxKT5mUYmTvHAcEb
+        ORGANIZATION_ID: b27260f1-4846-4a92-985b-acc7cca43c0a
+        SERVICE_ACCOUNT_ID: svac_01AAeXEkBFR7kQFWfxkcuVv6
+
+    - name: Version, publish and push
+      shell: bash
+      run: '"$GITHUB_ACTION_PATH/publish.sh"'
+      env:
+        GITHUB_RELEASE: ${{ inputs.github-release }}
+        # Read by @changesets/changelog-github and `gh release`.
+        GITHUB_TOKEN: ${{ steps.release-token.outputs.token }}
+        NODE_AUTH_TOKEN: ${{ github.token }}
+        # `changeset version` edits package.json, and pnpm would then reinstall
+        # before every later command.
+        PNPM_CONFIG_VERIFY_DEPS_BEFORE_RUN: 'false'
+        REGISTRY: ${{ inputs.registry }}

@@ -14,9 +14,9 @@ if [ "$REGISTRY" != none ]; then
 fi
 
 # Publishing can't be undone, and the push below is rejected if the branch moved.
-git fetch origin "$DEFAULT_BRANCH"
+git fetch origin "$GITHUB_REF_NAME"
 if ! git merge-base --is-ancestor FETCH_HEAD HEAD; then
-  echo "::notice::$DEFAULT_BRANCH moved past $GITHUB_SHA; the run for the newer push releases these commits"
+  echo "::notice::$GITHUB_REF_NAME moved past $GITHUB_SHA; the run for the newer push releases these commits"
   exit 0
 fi
 

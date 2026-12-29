@@ -1,6 +1,5 @@
 name: Changeset release
 description: Generate changesets with AI from the merged commits, then version, publish and push the release
-author: Alephic
 
 inputs:
   app-client-id:
@@ -114,6 +113,8 @@ runs:
               jq -er .value
           )"
           echo "::add-mask::$identity_token"
+          # Raw HTTP because `ax` calls Claude through the AI SDK, which can't
+          # exchange an identity token itself.
           ANTHROPIC_AUTH_TOKEN="$(
             jq -n --arg assertion "$identity_token" '{
               assertion: $assertion,
@@ -147,7 +148,6 @@ runs:
       shell: bash
       run: '"$GITHUB_ACTION_PATH/publish.sh"'
       env:
-        DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         GITHUB_RELEASE: ${{ inputs.github-release }}
         # Read by @changesets/changelog-github and `gh release`.
         GITHUB_TOKEN: ${{ steps.release-token.outputs.token }}

@@ -1,6 +1,6 @@
 {
   "name": "changeset-release",
-  "version": "0.0.0",
+  "version": "1.0.0",
   "private": true,
   "description": "GitHub Action that releases changesets repositories. action.yml and publish.sh are the product, and the workflows that run them are its consumers: any change to their behavior, inputs or requirements is consumer-facing.",
   "devDependencies": {
